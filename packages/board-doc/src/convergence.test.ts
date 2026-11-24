@@ -15,6 +15,7 @@ import {
   updateCard,
 } from './operations.js';
 import { readBoard } from './read.js';
+import { decodeBoardState, restoreBoard } from './restore.js';
 import { allCardIds, columnIds, createReplicas, recordUpdates, syncAll } from './test/helpers.js';
 
 /** Asserts that every replica shows the same board and that each card appears exactly once. */
@@ -156,7 +157,9 @@ type Command =
   | { kind: 'label'; card: number }
   | { kind: 'createColumn'; title: string }
   | { kind: 'moveColumn'; column: number; neighbour: number }
-  | { kind: 'deleteColumn'; column: number };
+  | { kind: 'deleteColumn'; column: number }
+  | { kind: 'saveVersion' }
+  | { kind: 'restoreVersion'; version: number };
 
 const index = fc.nat({ max: 9 });
 const title = fc.string({ maxLength: 8 });
@@ -192,6 +195,11 @@ const command: fc.Arbitrary<Command> = fc.oneof(
     weight: 1,
     arbitrary: fc.record({ kind: fc.constant('deleteColumn' as const), column: index }),
   },
+  { weight: 1, arbitrary: fc.record({ kind: fc.constant('saveVersion' as const) }) },
+  {
+    weight: 1,
+    arbitrary: fc.record({ kind: fc.constant('restoreVersion' as const), version: index }),
+  },
 );
 
 /** A step is either a command on one replica or a one-way sync between two replicas. */
@@ -204,7 +212,7 @@ const pick = <T>(items: readonly T[], i: number): T | undefined =>
   items.length === 0 ? undefined : items[i % items.length];
 
 /** Applies a command against the replica's *current* view, skipping impossible ones. */
-function apply(doc: Y.Doc, cmd: Command, createdIds: string[]): void {
+function apply(doc: Y.Doc, cmd: Command, createdIds: string[], versions: Uint8Array[]): void {
   const view = readBoard(doc);
   const columns = view.columns;
   const cards = [...columns.flatMap((column) => column.cards), ...view.archivedCards];
@@ -259,18 +267,27 @@ function apply(doc: Y.Doc, cmd: Command, createdIds: string[]): void {
       if (column && columns.length > 1) deleteColumn(doc, column.id);
       return;
     }
+    case 'saveVersion':
+      versions.push(Y.encodeStateAsUpdate(doc));
+      return;
+    case 'restoreVersion': {
+      const version = pick(versions, cmd.version);
+      if (version) restoreBoard(doc, decodeBoardState(version));
+      return;
+    }
   }
 }
 
 describe('property: random concurrent edits always converge', () => {
-  it('3 replicas, random operations and partial syncs: identical boards, no duplicates, no losses', () => {
+  it('3 replicas, random operations, version restores and partial syncs: identical boards, no duplicates, no losses', () => {
     fc.assert(
       fc.property(fc.array(step, { minLength: 1, maxLength: 60 }), (steps) => {
         const replicas = createReplicas(3);
         const createdIds: string[] = [];
+        const versions: Uint8Array[] = [];
         for (const s of steps) {
           if ('command' in s) {
-            apply(replicas[s.replica]!, s.command, createdIds);
+            apply(replicas[s.replica]!, s.command, createdIds, versions);
           } else if (s.from !== s.to) {
             const from = replicas[s.from]!;
             const to = replicas[s.to]!;
