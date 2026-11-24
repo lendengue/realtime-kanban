@@ -63,7 +63,7 @@ export function useCollabServer(): CollabHarness {
 
   beforeEach(async () => {
     await harness.database.db.execute(
-      sql`TRUNCATE users, refresh_tokens, workspaces, workspace_members, invitations, boards, board_documents CASCADE`,
+      sql`TRUNCATE users, refresh_tokens, workspaces, workspace_members, invitations, boards, board_documents, board_snapshots CASCADE`,
     );
     harness.server = createCollabServer({
       host: '127.0.0.1',

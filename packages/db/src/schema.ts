@@ -1,4 +1,4 @@
-import { WORKSPACE_ROLES } from '@realtime-kanban/shared';
+import { SNAPSHOT_KINDS, WORKSPACE_ROLES } from '@realtime-kanban/shared';
 import { sql } from 'drizzle-orm';
 import {
   customType,
@@ -32,6 +32,7 @@ const id = () =>
 const timestamptz = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' });
 
 export const workspaceRole = pgEnum('workspace_role', WORKSPACE_ROLES);
+export const snapshotKind = pgEnum('snapshot_kind', SNAPSHOT_KINDS);
 
 export const users = pgTable('users', {
   id: id(),
@@ -132,3 +133,20 @@ export const boardDocuments = pgTable('board_documents', {
   state: bytea('state').notNull(),
   updatedAt: timestamptz('updated_at').notNull().defaultNow(),
 });
+
+/** Version history: full encoded states of a board at points in time (spec 6.7). */
+export const boardSnapshots = pgTable(
+  'board_snapshots',
+  {
+    id: id(),
+    boardId: uuid('board_id')
+      .notNull()
+      .references(() => boards.id, { onDelete: 'cascade' }),
+    state: bytea('state').notNull(),
+    kind: snapshotKind('kind').notNull(),
+    label: text('label'),
+    createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: timestamptz('created_at').notNull().defaultNow(),
+  },
+  (table) => [index('board_snapshots_board_id_created_at_idx').on(table.boardId, table.createdAt)],
+);
