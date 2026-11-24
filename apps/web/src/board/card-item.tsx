@@ -8,8 +8,11 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
+import { useBoardData } from './board-data';
+import { DueDateBadge, LabelChip } from './card-fields';
 import { cardDragId } from './dnd';
 import type { PresenceUser } from './presence';
+import { UserAvatar } from './presence-avatars';
 
 interface CardItemProps {
   card: CardView;
@@ -32,8 +35,16 @@ export const CardItem = memo(function CardItem({
     id: cardDragId(card.id),
     disabled: readOnly,
   });
+  const { labelsById, membersById } = useBoardData();
+  const labels = card.labels.flatMap((id) => labelsById.get(id) ?? []);
+  const assignees = card.assigneeIds.flatMap((id) => membersById.get(id) ?? []);
   const done = card.checklist.filter((item) => item.done).length;
   const editor = editors[0];
+  const hasMeta =
+    card.checklist.length > 0 ||
+    card.description !== '' ||
+    card.dueDate !== null ||
+    assignees.length > 0;
 
   // Space picks the card up (keyboard drag); Enter opens it.
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -59,6 +70,15 @@ export const CardItem = memo(function CardItem({
       )}
       data-testid="card"
     >
+      {labels.length > 0 && (
+        <ul className="mb-1.5 flex flex-wrap gap-1" aria-label={t('board.labels.title')}>
+          {labels.map((label) => (
+            <li key={label.id} className="flex">
+              <LabelChip label={label} className="px-1 py-0 text-[0.7rem]" />
+            </li>
+          ))}
+        </ul>
+      )}
       <div
         {...(!readOnly && attributes)}
         {...(!readOnly && listeners)}
@@ -75,14 +95,32 @@ export const CardItem = memo(function CardItem({
       >
         {card.title}
       </div>
-      {(card.checklist.length > 0 || card.description) && (
-        <div className="mt-2 flex items-center gap-3 text-xs text-muted-foreground">
-          {card.description && <Text className="size-3" aria-hidden />}
+      {hasMeta && (
+        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          {card.dueDate && <DueDateBadge dueDate={card.dueDate} />}
+          {card.description && (
+            <Text className="size-3" aria-label={t('board.cardDialog.description')} role="img" />
+          )}
           {card.checklist.length > 0 && (
-            <span className="flex items-center gap-1">
+            <span
+              className={cn(
+                'flex items-center gap-1',
+                done === card.checklist.length && 'text-green-700',
+              )}
+              title={t('board.checklist.progressText', { done, total: card.checklist.length })}
+            >
               <CheckSquare className="size-3" aria-hidden />
               {done}/{card.checklist.length}
             </span>
+          )}
+          {assignees.length > 0 && (
+            <ul className="ml-auto flex -space-x-1.5" aria-label={t('board.assignees.title')}>
+              {assignees.map((user) => (
+                <li key={user.id}>
+                  <UserAvatar user={user} label={user.name} size="sm" className="size-5" />
+                </li>
+              ))}
+            </ul>
           )}
         </div>
       )}

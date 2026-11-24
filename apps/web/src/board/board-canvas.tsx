@@ -23,9 +23,10 @@ import {
   moveCard,
   moveColumn,
   renameColumn,
+  setColumnWipLimit,
   type BoardView,
 } from '@realtime-kanban/board-doc';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Awareness } from 'y-protocols/awareness';
 import type * as Y from 'yjs';
@@ -35,6 +36,7 @@ import { InlineCreateForm } from '@/components/inline-create-form';
 import { CardDialog } from './card-dialog';
 import { ColumnItem } from './column-item';
 import { columnDragId, parseDragId, resolveCardDrop, resolveColumnDrop } from './dnd';
+import { filterColumns, type BoardFilter } from './filter';
 import { local } from './origin';
 import { usePeers, type Peer, type PresenceUser } from './presence';
 import { RemoteCursors } from './remote-cursors';
@@ -46,6 +48,7 @@ interface BoardCanvasProps {
   userId: string;
   readOnly: boolean;
   awareness: Awareness;
+  filter: BoardFilter;
 }
 
 /** Users editing each card (one entry per user, even with several tabs). */
@@ -71,8 +74,20 @@ const collisionDetection: CollisionDetection = (args) => {
   return closestCorners({ ...args, droppableContainers });
 };
 
-export function BoardCanvas({ doc, view, userId, readOnly, awareness }: BoardCanvasProps) {
+export function BoardCanvas({
+  doc,
+  view: fullView,
+  userId,
+  readOnly,
+  awareness,
+  filter,
+}: BoardCanvasProps) {
   const { t } = useTranslation();
+  // Everything below works on what is on screen: drops land between the visible cards.
+  const view = useMemo(
+    () => ({ ...fullView, columns: filterColumns(fullView.columns, filter) }),
+    [fullView, filter],
+  );
   const [activeTitle, setActiveTitle] = useState<string | null>(null);
   const [openCardId, setOpenCardId] = useState<string | null>(null);
   const dragging = useRef(false);
@@ -98,7 +113,7 @@ export function BoardCanvas({ doc, view, userId, readOnly, awareness }: BoardCan
   };
 
   const openEntry = openCardId
-    ? view.columns
+    ? fullView.columns
         .flatMap((column) => column.cards.map((card) => ({ card, column })))
         .find(({ card }) => card.id === openCardId)
     : undefined;
@@ -163,15 +178,19 @@ export function BoardCanvas({ doc, view, userId, readOnly, awareness }: BoardCan
           items={view.columns.map((column) => columnDragId(column.id))}
           strategy={horizontalListSortingStrategy}
         >
-          {view.columns.map((column) => (
+          {view.columns.map((column, index) => (
             <ColumnItem
               key={column.id}
-              column={column}
+              column={fullView.columns[index] ?? column}
+              cards={column.cards}
               readOnly={readOnly}
               editorsByCard={editors}
               onOpenCard={openCard}
               onRename={(columnId, title) => renameColumn(doc, columnId, title, local)}
               onArchive={(columnId) => deleteColumn(doc, columnId, local)}
+              onSetWipLimit={(columnId, wipLimit) =>
+                setColumnWipLimit(doc, columnId, wipLimit, local)
+              }
               onAddCard={(columnId, title) =>
                 createCard(doc, { columnId, title, createdBy: userId }, local)
               }

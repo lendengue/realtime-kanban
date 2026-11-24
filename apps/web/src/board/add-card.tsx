@@ -26,6 +26,7 @@ export function AddCard({
         placeholder={t('board.addCard')}
         maxLength={200}
         className="h-8 bg-background"
+        data-add-card
         onChange={(event) => setTitle(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === 'Enter' && title.trim()) {

@@ -20,9 +20,11 @@ export function UserAvatar({
   return (
     <Avatar
       size={size}
-      title={label}
-      aria-label={label}
-      role="img"
+      // An empty label marks a decorative avatar (the name is shown next to it).
+      title={label || undefined}
+      aria-label={label || undefined}
+      aria-hidden={label ? undefined : true}
+      role={label ? 'img' : undefined}
       className={cn('ring-2 ring-background', className)}
       style={{ boxShadow: `0 0 0 2px ${user.color}` }}
     >
