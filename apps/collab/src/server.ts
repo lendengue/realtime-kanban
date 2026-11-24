@@ -17,6 +17,7 @@ const server = createCollabServer({
   accessTokens: new AccessTokenService(env.JWT_SECRET, 0),
   debounceMs: env.STORE_DEBOUNCE_MS,
   maxDebounceMs: env.STORE_MAX_DEBOUNCE_MS,
+  autoSnapshotIntervalMs: env.AUTO_SNAPSHOT_INTERVAL_MS,
 });
 
 const shutdown = async (signal: NodeJS.Signals): Promise<void> => {

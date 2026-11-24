@@ -13,6 +13,12 @@ const envSchema = z.object({
   STORE_DEBOUNCE_MS: z.coerce.number().int().nonnegative().default(2000),
   /** ...and at least this often while changes keep coming. */
   STORE_MAX_DEBOUNCE_MS: z.coerce.number().int().positive().default(10_000),
+  /** An edited board gets an automatic version at most this often (30 minutes). */
+  AUTO_SNAPSHOT_INTERVAL_MS: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(30 * 60 * 1000),
 });
 
 export type Env = z.infer<typeof envSchema>;

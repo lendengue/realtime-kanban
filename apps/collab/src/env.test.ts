@@ -11,6 +11,7 @@ describe('loadEnv', () => {
       PORT: 1234,
       STORE_DEBOUNCE_MS: 2000,
       STORE_MAX_DEBOUNCE_MS: 10_000,
+      AUTO_SNAPSHOT_INTERVAL_MS: 1_800_000,
     });
   });
 

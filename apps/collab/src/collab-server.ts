@@ -1,12 +1,24 @@
 import { Database as DatabaseExtension } from '@hocuspocus/extension-database';
-import { Server, type onTokenSyncPayload } from '@hocuspocus/server';
-import { upgradeBoard } from '@realtime-kanban/board-doc';
+import {
+  Server,
+  type Connection,
+  type Document,
+  type onTokenSyncPayload,
+} from '@hocuspocus/server';
+import { decodeBoardState, restoreBoard, upgradeBoard } from '@realtime-kanban/board-doc';
 import type { Database } from '@realtime-kanban/db';
+import {
+  snapshotRequestSchema,
+  type SnapshotEvent,
+  type SnapshotRequest,
+} from '@realtime-kanban/shared';
 import type { AccessTokenService } from '@realtime-kanban/shared/access-token';
 import type { Logger } from 'pino';
+import * as Y from 'yjs';
 
 import { getBoardAccess, type BoardAccess } from './access.js';
 import { loadBoardState, parseDocumentName, storeBoardState } from './documents.js';
+import { createAutoSnapshotIfDue, createSnapshot, loadSnapshotState } from './snapshots.js';
 
 export interface CreateCollabServerOptions {
   host: string;
@@ -17,6 +29,8 @@ export interface CreateCollabServerOptions {
   accessTokens: AccessTokenService;
   debounceMs?: number;
   maxDebounceMs?: number;
+  /** Minimum time between automatic snapshots of a board that is being edited (spec 6.7). */
+  autoSnapshotIntervalMs?: number;
 }
 
 /** Per-connection context returned by `onAuthenticate`. */
@@ -45,6 +59,24 @@ export const PERMISSIONS_CHANGED = 'permissions-changed';
 /** Transaction origin of server-side schema upgrades. */
 const UPGRADE_ORIGIN = 'realtime-kanban:upgrade';
 
+/** Transaction origin of version restores. */
+export const RESTORE_ORIGIN = 'realtime-kanban:restore';
+
+const send = (target: Connection | Document, event: SnapshotEvent) => {
+  const payload = JSON.stringify(event);
+  if ('broadcastStateless' in target) target.broadcastStateless(payload);
+  else target.sendStateless(payload);
+};
+
+function parseRequest(payload: string): SnapshotRequest | null {
+  try {
+    const parsed = snapshotRequestSchema.safeParse(JSON.parse(payload));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
 export function createCollabServer({
   host,
   port,
@@ -53,11 +85,53 @@ export function createCollabServer({
   accessTokens,
   debounceMs = 2000,
   maxDebounceMs = 10_000,
+  autoSnapshotIntervalMs = 30 * 60 * 1000,
 }: CreateCollabServerOptions): Server {
   const requireBoardId = (documentName: string): string => {
     const boardId = parseDocumentName(documentName);
     if (!boardId) throw new Error(`Invalid document name: ${documentName}`);
     return boardId;
+  };
+
+  /**
+   * Saves or restores a version on the live document (ADR 0023). A restore first saves the
+   * current state, so it can itself be undone by restoring that version.
+   */
+  const handleSnapshotRequest = async (
+    request: SnapshotRequest,
+    { connection, document }: { connection: Connection; document: Document },
+  ): Promise<SnapshotEvent> => {
+    const { requestId } = request;
+    if (connection.readOnly) {
+      return { type: 'snapshot:result', requestId, ok: false, error: 'read-only' };
+    }
+    const { boardId, userId } = connection.context as ConnectionContext;
+
+    if (request.type === 'snapshot:save') {
+      const snapshotId = await createSnapshot(db, {
+        boardId,
+        state: Y.encodeStateAsUpdate(document),
+        kind: 'manual',
+        label: request.label,
+        createdBy: userId,
+      });
+      logger.info({ boardId, userId, snapshotId }, 'version saved');
+      return { type: 'snapshot:result', requestId, ok: true, snapshotId };
+    }
+
+    const state = await loadSnapshotState(db, boardId, request.snapshotId);
+    if (!state) return { type: 'snapshot:result', requestId, ok: false, error: 'not-found' };
+    const version = decodeBoardState(state);
+    const backupId = await createSnapshot(db, {
+      boardId,
+      state: Y.encodeStateAsUpdate(document),
+      kind: 'restore',
+      createdBy: userId,
+    });
+    restoreBoard(document, version, { origin: RESTORE_ORIGIN });
+    version.destroy();
+    logger.info({ boardId, userId, snapshotId: request.snapshotId, backupId }, 'version restored');
+    return { type: 'snapshot:result', requestId, ok: true, snapshotId: backupId };
   };
 
   return new Server({
@@ -126,6 +200,29 @@ export function createCollabServer({
       }
     },
 
+    onStateless: async ({ connection, document, payload }) => {
+      const request = parseRequest(payload);
+      if (!request) {
+        logger.debug({ documentName: document.name }, 'ignored stateless message');
+        return;
+      }
+      let result: SnapshotEvent;
+      try {
+        result = await handleSnapshotRequest(request, { connection, document });
+      } catch (error) {
+        logger.error({ err: error, documentName: document.name }, 'snapshot request failed');
+        result = {
+          type: 'snapshot:result',
+          requestId: request.requestId,
+          ok: false,
+          error: 'failed',
+        };
+      }
+      send(connection, result);
+      if (result.type === 'snapshot:result' && result.ok)
+        send(document, { type: 'snapshots:changed' });
+    },
+
     afterLoadDocument: ({ document, documentName }) => {
       const upgraded = upgradeBoard(document, { origin: UPGRADE_ORIGIN });
       if (upgraded > 0) logger.info({ documentName, upgraded }, 'document upgraded');
@@ -136,8 +233,13 @@ export function createCollabServer({
       new DatabaseExtension({
         fetch: ({ documentName }) => loadBoardState(db, requireBoardId(documentName)),
         store: async ({ documentName, state, document }) => {
-          await storeBoardState(db, requireBoardId(documentName), state, document);
+          const boardId = requireBoardId(documentName);
+          await storeBoardState(db, boardId, state, document);
           logger.debug({ documentName }, 'document stored');
+          if (await createAutoSnapshotIfDue(db, boardId, state, autoSnapshotIntervalMs)) {
+            logger.info({ boardId }, 'automatic version saved');
+            send(document, { type: 'snapshots:changed' });
+          }
         },
       }),
     ],

@@ -47,7 +47,10 @@ export const snapshotRequestSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('snapshot:save'),
     requestId: requestIdSchema,
-    label: snapshotLabelSchema.nullable().default(null),
+    label: snapshotLabelSchema
+      .nullable()
+      .default(null)
+      .transform((label) => (label === '' ? null : label)),
   }),
   z.object({
     type: z.literal('snapshot:restore'),
@@ -55,7 +58,10 @@ export const snapshotRequestSchema = z.discriminatedUnion('type', [
     snapshotId: idSchema,
   }),
 ]);
-export type SnapshotRequest = z.input<typeof snapshotRequestSchema>;
+/** What a client sends. */
+export type SnapshotRequestInput = z.input<typeof snapshotRequestSchema>;
+/** What the server works with after validation. */
+export type SnapshotRequest = z.output<typeof snapshotRequestSchema>;
 
 export const SNAPSHOT_ERRORS = ['read-only', 'not-found', 'failed'] as const;
 export type SnapshotError = (typeof SNAPSHOT_ERRORS)[number];
