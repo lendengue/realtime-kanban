@@ -5,7 +5,7 @@
 [![CI](https://github.com/lendengue/realtime-kanban/actions/workflows/ci.yml/badge.svg)](https://github.com/lendengue/realtime-kanban/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-> 🚧 **Work in progress.** Phases 0–3 (foundation, auth and workspaces, collaborative board, presence/offline/undo) are done. See the [roadmap](#roadmap).
+> 🚧 **Work in progress.** Phases 0–4 (foundation, auth and workspaces, collaborative board, presence/offline/undo, product features) are done. See the [roadmap](#roadmap).
 
 <!-- TODO(phase 5): GIF of two windows syncing side by side. -->
 
@@ -23,10 +23,15 @@ _Coming in Phase 5._ Demo accounts will be `alice@demo.dev` / `bob@demo.dev` (pa
   on the card someone is working on.
 - **Per-user undo/redo** (`Ctrl+Z` / `Ctrl+Shift+Z`) that never reverts someone else's change.
 - **Collaborative card descriptions:** a rich text editor (TipTap) with everyone's carets.
+- **Card details:** labels, assignees, due dates (highlighted when overdue) and checklists with a
+  progress bar.
+- **Search and filters** by text, label and assignee, local to each user.
+- **Version history:** a version every 30 minutes of activity or on demand, read-only preview, and
+  restore applied as a new change (nothing is lost: the replaced state becomes a version too).
+- Archive and restore cards and columns, WIP limits per column, keyboard shortcuts (`n`, `/`, `?`).
 - Workspaces with roles (owner, admin, member, viewer), e-mail invitations and read-only viewers.
 
-_Planned:_ labels, assignees, due dates, checklists, search and filters, version history (phase 4)
-and a horizontally scalable collaboration server (phase 5).
+_Planned:_ a horizontally scalable collaboration server (phase 5).
 
 ## How it works
 
@@ -59,6 +64,12 @@ stored, and remote states are validated before they are rendered.
 and the `Y.UndoManager` tracks only that origin, so `Ctrl+Z` reverts your last action and never a
 change that came from someone else. Undoing an old move does not override a newer move made by a
 teammate.
+
+**Version history** is kept by the collaboration server, which holds the live document: it saves
+the full Yjs state as a snapshot after every 30 minutes of activity and when someone clicks "Save
+version". Restoring computes the difference between the board and the version and applies it in
+one transaction, so it reaches everyone (and merges with concurrent edits) like any other change;
+cards created since the version are archived rather than deleted.
 
 _Redis scaling is described when it lands (phase 5)._ All architecture decisions are recorded in
 [`docs/decisions/`](docs/decisions/).
@@ -111,7 +122,8 @@ pnpm lint          # ESLint in every workspace
 pnpm typecheck     # tsc in every workspace
 pnpm test          # Vitest in every workspace (API integration tests need Docker)
 pnpm test:e2e      # Playwright against a running `pnpm dev` (first: pnpm --filter @realtime-kanban/e2e exec playwright install chromium)
-                   # two browsers as alice and bob: real-time edits, presence, offline sync, per-user undo
+                   # two browsers as alice and bob: real-time edits, presence, offline sync, per-user undo,
+                   # card details, filters, archive, WIP limits, shortcuts and version history
 pnpm db:generate   # generate a migration after changing packages/db/src/schema.ts
 pnpm build         # production builds
 pnpm format        # Prettier
@@ -142,7 +154,7 @@ realtime-kanban/
 - [x] **Phase 1 — Auth and workspaces (REST):** auth with rotating refresh tokens, workspaces, members, invitations, boards list.
 - [x] **Phase 2 — Collaborative board (core):** Yjs document + convergence tests, Hocuspocus with auth and Postgres persistence, board UI with keyboard-accessible drag and drop.
 - [x] **Phase 3 — Presence, offline and undo:** avatars, live cursors and "editing…", IndexedDB cache with offline sync and status, per-user undo/redo, collaborative rich text descriptions, E2E in CI.
-- [ ] **Phase 4 — Product features.**
+- [x] **Phase 4 — Product features:** labels, assignees, due dates, checklists, search and filters, shortcuts, archive panel, WIP limits, version history with restore.
 - [ ] **Phase 5 — Scale and deploy.**
 
 ## License

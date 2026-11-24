@@ -27,3 +27,5 @@ using the next free number. Never rewrite an accepted ADR; supersede it with a n
 | [0020](0020-per-user-undo.md)                         | Per-user undo and redo                                       | Accepted |
 | [0021](0021-rich-text-description.md)                 | Card descriptions as `Y.XmlFragment`                         | Accepted |
 | [0022](0022-token-renewal-and-e2e-ci.md)              | Token renewal on live connections and E2E tests in CI        | Accepted |
+| [0023](0023-version-history.md)                       | Version history on the collaboration server                  | Accepted |
+| [0024](0024-card-details-and-board-tools.md)          | Card details, filters and board tools                        | Accepted |
