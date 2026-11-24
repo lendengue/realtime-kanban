@@ -7,18 +7,22 @@ import {
   errorResponseSchema,
   idSchema,
   listBoardsQuerySchema,
+  snapshotDetailResponseSchema,
+  snapshotListResponseSchema,
   updateBoardBodySchema,
   type Permission,
 } from '@realtime-kanban/shared';
-import { and, asc, eq, isNotNull, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, isNotNull, isNull } from 'drizzle-orm';
 import type { FastifyPluginCallbackZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 
 import type { AppContext } from '../../context.js';
 import { createAuthenticate, requireUserId } from '../../lib/authenticate.js';
 import { notFound } from '../../lib/errors.js';
-import { toBoard } from '../../lib/mappers.js';
+import { toBoard, toSnapshot } from '../../lib/mappers.js';
 import { requireWorkspacePermission } from '../workspaces/access.js';
+
+const SNAPSHOT_PAGE = 200;
 
 const errors = {
   400: errorResponseSchema,
@@ -179,6 +183,79 @@ export function boardRoutes(ctx: AppContext): FastifyPluginCallbackZod {
       async (request) => {
         await requireBoard(request.params.id, requireUserId(request), 'boards:manage');
         return updateBoard(request.params.id, { archivedAt: null });
+      },
+    );
+
+    // Version history. Snapshots are taken by the collab server, which holds the live document
+    // (automatically, or on request over the WebSocket); the API only reads them (ADR 0023).
+    const snapshotWithAuthor = (withState: boolean) =>
+      db
+        .select({
+          id: schema.boardSnapshots.id,
+          boardId: schema.boardSnapshots.boardId,
+          kind: schema.boardSnapshots.kind,
+          label: schema.boardSnapshots.label,
+          createdBy: schema.boardSnapshots.createdBy,
+          createdAt: schema.boardSnapshots.createdAt,
+          ...(withState && { state: schema.boardSnapshots.state }),
+          authorName: schema.users.name,
+        })
+        .from(schema.boardSnapshots)
+        .leftJoin(schema.users, eq(schema.users.id, schema.boardSnapshots.createdBy));
+
+    app.get(
+      '/boards/:id/snapshots',
+      {
+        schema: {
+          ...common,
+          summary: `List a board's saved versions, newest first (latest ${SNAPSHOT_PAGE})`,
+          params: boardParams,
+          response: { 200: snapshotListResponseSchema, ...errors },
+        },
+      },
+      async (request) => {
+        const board = await requireBoard(
+          request.params.id,
+          requireUserId(request),
+          'workspace:view',
+        );
+        const rows = await snapshotWithAuthor(false)
+          .where(eq(schema.boardSnapshots.boardId, board.id))
+          .orderBy(desc(schema.boardSnapshots.createdAt), desc(schema.boardSnapshots.id))
+          .limit(SNAPSHOT_PAGE);
+        return { snapshots: rows.map((row) => toSnapshot(row, row.authorName)) };
+      },
+    );
+
+    app.get(
+      '/boards/:id/snapshots/:snapshotId',
+      {
+        schema: {
+          ...common,
+          summary: 'Get a saved version with its encoded Yjs state',
+          params: z.object({ id: idSchema, snapshotId: idSchema }),
+          response: { 200: snapshotDetailResponseSchema, ...errors },
+        },
+      },
+      async (request) => {
+        const board = await requireBoard(
+          request.params.id,
+          requireUserId(request),
+          'workspace:view',
+        );
+        const [row] = await snapshotWithAuthor(true).where(
+          and(
+            eq(schema.boardSnapshots.boardId, board.id),
+            eq(schema.boardSnapshots.id, request.params.snapshotId),
+          ),
+        );
+        if (!row?.state) throw notFound('Snapshot');
+        return {
+          snapshot: {
+            ...toSnapshot(row, row.authorName),
+            state: Buffer.from(row.state).toString('base64'),
+          },
+        };
       },
     );
     done();
