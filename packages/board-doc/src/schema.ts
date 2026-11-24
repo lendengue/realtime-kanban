@@ -8,7 +8,7 @@ import * as Y from 'yjs';
  * - `cards`   Y.Map<cardId, Y.Map>    { id, columnId, position, title,
  *                                        description: Y.XmlFragment (rich text, ADR 0021),
  *                                        labels: Y.Array<string>, assigneeIds: Y.Array<string>,
- *                                        dueDate?, checklist: Y.Array<Y.Map>, createdBy, createdAt,
+ *                                        dueDate? (YYYY-MM-DD), checklist: Y.Array<Y.Map>, createdBy, createdAt,
  *                                        archived }
  * - `labels`  Y.Map<labelId, Y.Map>   { id, name, color }
  *
@@ -23,6 +23,33 @@ export const getCards = (doc: Y.Doc): Y.Map<YRecord> => doc.getMap('cards');
 export const getLabels = (doc: Y.Doc): Y.Map<YRecord> => doc.getMap('labels');
 
 export const DEFAULT_COLUMNS = ['To do', 'In progress', 'Done'] as const;
+
+/**
+ * Label colors are palette names, not CSS values: the document is written by every client, so
+ * the UI maps a known name to its own styles and never renders a color it did not define.
+ */
+export const LABEL_COLORS = [
+  'gray',
+  'red',
+  'orange',
+  'amber',
+  'green',
+  'teal',
+  'blue',
+  'violet',
+  'pink',
+] as const;
+export type LabelColor = (typeof LABEL_COLORS)[number];
+
+export const isLabelColor = (value: unknown): value is LabelColor =>
+  (LABEL_COLORS as readonly unknown[]).includes(value);
+
+/** Due dates are calendar days (`YYYY-MM-DD`), not instants: due "today" is the same everywhere. */
+export function isCalendarDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value);
+}
 
 export function readString(map: YRecord, key: string, fallback = ''): string {
   const value = map.get(key);

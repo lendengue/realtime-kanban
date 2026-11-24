@@ -7,6 +7,8 @@ import {
   getColumns,
   getLabels,
   getMeta,
+  isCalendarDate,
+  isLabelColor,
   readArray,
   readBoolean,
   readFragment,
@@ -14,6 +16,7 @@ import {
   readOptionalString,
   readString,
   readText,
+  type LabelColor,
   type YRecord,
 } from './schema.js';
 
@@ -31,6 +34,7 @@ export interface CardView {
   description: string;
   labels: string[];
   assigneeIds: string[];
+  /** Calendar date (`YYYY-MM-DD`); anything else in the document reads as no date. */
   dueDate: string | null;
   checklist: ChecklistItemView[];
   createdBy: string;
@@ -52,7 +56,8 @@ export interface ColumnView {
 export interface LabelView {
   id: string;
   name: string;
-  color: string;
+  /** Unknown colors (from a newer or misbehaving client) read as `gray`. */
+  color: LabelColor;
 }
 
 export interface BoardView {
@@ -62,6 +67,8 @@ export interface BoardView {
   columns: ColumnView[];
   labels: LabelView[];
   archivedCards: CardView[];
+  /** Archived columns (without cards), ordered by position. */
+  archivedColumns: ColumnView[];
 }
 
 const unique = (values: string[]) => [...new Set(values)];
@@ -84,7 +91,7 @@ export function readCard(id: string, map: YRecord): CardView {
     // Concurrent toggles can insert the same value twice; the view de-duplicates.
     labels: unique(readArray<string>(map, 'labels')?.toArray() ?? []),
     assigneeIds: unique(readArray<string>(map, 'assigneeIds')?.toArray() ?? []),
-    dueDate: readOptionalString(map, 'dueDate'),
+    dueDate: isCalendarDate(map.get('dueDate')) ? readString(map, 'dueDate') : null,
     checklist: checklist.map((item) => ({
       id: readString(item, 'id'),
       text: readString(item, 'text'),
@@ -108,19 +115,21 @@ export function readBoard(doc: Y.Doc): BoardView {
   const meta = getMeta(doc);
 
   const columns: ColumnView[] = [];
+  const archivedColumns: ColumnView[] = [];
   getColumns(doc).forEach((map, id) => {
-    if (readBoolean(map, 'archived')) return;
-    columns.push({
+    const archived = readBoolean(map, 'archived');
+    (archived ? archivedColumns : columns).push({
       id,
       title: readString(map, 'title'),
       position: readString(map, 'position'),
       wipLimit: readNumber(map, 'wipLimit'),
       createdAt: readString(map, 'createdAt'),
-      archived: false,
+      archived,
       cards: [],
     });
   });
   columns.sort(comparePositioned);
+  archivedColumns.sort(comparePositioned);
 
   const byId = new Map(columns.map((column) => [column.id, column]));
   const archivedCards: CardView[] = [];
@@ -139,7 +148,8 @@ export function readBoard(doc: Y.Doc): BoardView {
 
   const labels: LabelView[] = [];
   getLabels(doc).forEach((map, id) => {
-    labels.push({ id, name: readString(map, 'name'), color: readString(map, 'color') });
+    const color = map.get('color');
+    labels.push({ id, name: readString(map, 'name'), color: isLabelColor(color) ? color : 'gray' });
   });
   labels.sort((a, b) => (a.id < b.id ? -1 : 1));
 
@@ -149,6 +159,7 @@ export function readBoard(doc: Y.Doc): BoardView {
     columns,
     labels,
     archivedCards,
+    archivedColumns,
   };
 }
 

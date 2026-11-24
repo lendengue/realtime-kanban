@@ -15,18 +15,21 @@ import {
   moveCard,
   moveColumn,
   removeChecklistItem,
+  renameChecklistItem,
   renameColumn,
   restoreCard,
+  restoreColumn,
   setBoardTitle,
   setColumnWipLimit,
   toggleCardAssignee,
   toggleCardLabel,
   toggleChecklistItem,
   updateCard,
+  updateLabel,
 } from './operations.js';
 import { readBoard } from './read.js';
 import { plainTextToParagraphs } from './rich-text.js';
-import { getCards } from './schema.js';
+import { getCards, getColumns, getLabels } from './schema.js';
 
 function board() {
   const doc = new Y.Doc();
@@ -116,6 +119,23 @@ describe('columns', () => {
     expect(view.archivedCards.map((c) => c.id)).toEqual([a]);
   });
 
+  it('restores an archived column at the end, leaving its cards archived', () => {
+    const { doc, todo } = board();
+    const a = createCard(doc, { columnId: todo, title: 'A', createdBy: 'u1' });
+    deleteColumn(doc, todo);
+    expect(readBoard(doc).archivedColumns.map((c) => c.id)).toEqual([todo]);
+
+    restoreColumn(doc, todo);
+    const view = readBoard(doc);
+    expect(view.columns.map((c) => c.title)).toEqual(['In progress', 'Done', 'To do']);
+    expect(view.archivedColumns).toEqual([]);
+    expect(view.archivedCards.map((c) => c.id)).toEqual([a]);
+
+    const position = getColumns(doc).get(todo)?.get('position');
+    restoreColumn(doc, todo); // already active: no-op
+    expect(getColumns(doc).get(todo)?.get('position')).toBe(position);
+  });
+
   it('throws on unknown columns', () => {
     const { doc } = board();
     expect(() => renameColumn(doc, 'nope', 'x')).toThrow(/Column nope not found/);
@@ -153,6 +173,17 @@ describe('cards', () => {
       dueDate: '2026-12-01',
     });
     updateCard(doc, id, { dueDate: null });
+    expect(readBoard(doc).columns[0]?.cards[0]?.dueDate).toBeNull();
+  });
+
+  it('only accepts calendar dates as due dates', () => {
+    const { doc, todo } = board();
+    const id = createCard(doc, { columnId: todo, title: 'A', createdBy: 'u1' });
+    for (const invalid of ['2026-02-30', '2026-12-01T10:00:00Z', 'tomorrow']) {
+      expect(() => updateCard(doc, id, { dueDate: invalid })).toThrow(/Invalid due date/);
+    }
+    // A malformed value written by another client reads as no date.
+    getCards(doc).get(id)?.set('dueDate', 'soon');
     expect(readBoard(doc).columns[0]?.cards[0]?.dueDate).toBeNull();
   });
 
@@ -268,6 +299,18 @@ describe('labels and assignees', () => {
     expect(readBoard(doc).columns[0]?.cards[0]?.labels).toEqual([]);
   });
 
+  it('renames and recolors labels; unknown colors read as gray', () => {
+    const { doc } = board();
+    const bug = createLabel(doc, { name: 'Bug', color: 'red' });
+    updateLabel(doc, bug, { name: ' Defect ' });
+    updateLabel(doc, bug, { color: 'amber' });
+    expect(readBoard(doc).labels).toEqual([{ id: bug, name: 'Defect', color: 'amber' }]);
+
+    getLabels(doc).get(bug)?.set('color', 'url(javascript:alert(1))');
+    expect(readBoard(doc).labels[0]?.color).toBe('gray');
+    expect(() => updateLabel(doc, 'nope', { name: 'x' })).toThrow(/Label nope not found/);
+  });
+
   it('deleting a label removes it from cards', () => {
     const { doc, todo } = board();
     const card = createCard(doc, { columnId: todo, title: 'A', createdBy: 'u1' });
@@ -304,6 +347,15 @@ describe('checklist', () => {
     removeChecklistItem(doc, card, 'already-gone');
     expect(readBoard(doc).columns[0]?.cards[0]?.checklist).toEqual([]);
     expect(() => toggleChecklistItem(doc, card, item)).toThrow(/not found/);
+  });
+
+  it('renames items', () => {
+    const { doc, todo } = board();
+    const card = createCard(doc, { columnId: todo, title: 'A', createdBy: 'u1' });
+    const item = addChecklistItem(doc, card, { text: 'Draft' });
+    renameChecklistItem(doc, card, item, '  Final  ');
+    expect(readBoard(doc).columns[0]?.cards[0]?.checklist[0]?.text).toBe('Final');
+    expect(() => renameChecklistItem(doc, card, 'nope', 'x')).toThrow(/not found/);
   });
 
   it('recreates a missing checklist array', () => {

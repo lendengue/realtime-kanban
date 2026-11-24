@@ -8,8 +8,10 @@ import {
   getColumns,
   getLabels,
   getMeta,
+  isCalendarDate,
   readArray,
   readString,
+  type LabelColor,
   type YRecord,
 } from './schema.js';
 
@@ -137,6 +139,16 @@ export function deleteColumn(doc: Y.Doc, columnId: string, options: OperationOpt
   }, options.origin);
 }
 
+/** Brings an archived column back at the right end of the board. Its cards stay archived. */
+export function restoreColumn(doc: Y.Doc, columnId: string, options: OperationOptions = {}): void {
+  doc.transact(() => {
+    const column = requireRecord(getColumns(doc), columnId, 'Column');
+    if (column.get('archived') !== true) return;
+    column.set('position', positionBetween(columnOrder(doc, columnId)));
+    column.set('archived', false);
+  }, options.origin);
+}
+
 // ---------------------------------------------------------------- cards
 
 export interface CreateCardInput {
@@ -178,7 +190,7 @@ export function createCard(
 
 export interface CardPatch {
   title?: string;
-  /** ISO date string, or `null` to clear. */
+  /** Calendar date (`YYYY-MM-DD`), or `null` to clear. */
   dueDate?: string | null;
 }
 
@@ -190,6 +202,9 @@ export function updateCard(
 ): void {
   doc.transact(() => {
     const card = requireRecord(getCards(doc), cardId, 'Card');
+    if (patch.dueDate != null && !isCalendarDate(patch.dueDate)) {
+      throw new Error(`Invalid due date: ${String(patch.dueDate)}`);
+    }
     if (patch.title !== undefined) card.set('title', clean(patch.title));
     if (patch.dueDate === null) card.delete('dueDate');
     else if (patch.dueDate !== undefined) card.set('dueDate', patch.dueDate);
@@ -338,6 +353,20 @@ export function toggleChecklistItem(
   }, options.origin);
 }
 
+export function renameChecklistItem(
+  doc: Y.Doc,
+  cardId: string,
+  itemId: string,
+  text: string,
+  options: OperationOptions = {},
+): void {
+  doc.transact(() => {
+    const { item } = findChecklistItem(checklistOf(doc, cardId), itemId);
+    if (!item) throw new Error(`Checklist item ${itemId} not found`);
+    item.set('text', clean(text));
+  }, options.origin);
+}
+
 export function removeChecklistItem(
   doc: Y.Doc,
   cardId: string,
@@ -355,13 +384,26 @@ export function removeChecklistItem(
 
 export function createLabel(
   doc: Y.Doc,
-  { name, color, id = newId() }: { name: string; color: string; id?: string },
+  { name, color, id = newId() }: { name: string; color: LabelColor; id?: string },
   options: OperationOptions = {},
 ): string {
   doc.transact(() => {
     getLabels(doc).set(id, record({ id, name: clean(name), color }));
   }, options.origin);
   return id;
+}
+
+export function updateLabel(
+  doc: Y.Doc,
+  labelId: string,
+  patch: { name?: string; color?: LabelColor },
+  options: OperationOptions = {},
+): void {
+  doc.transact(() => {
+    const label = requireRecord(getLabels(doc), labelId, 'Label');
+    if (patch.name !== undefined) label.set('name', clean(patch.name));
+    if (patch.color !== undefined) label.set('color', patch.color);
+  }, options.origin);
 }
 
 export function deleteLabel(doc: Y.Doc, labelId: string, options: OperationOptions = {}): void {
