@@ -6,6 +6,8 @@ import {
   invitationSchema,
   memberListResponseSchema,
   memberSchema,
+  snapshotDetailResponseSchema,
+  snapshotListResponseSchema,
   workspaceListResponseSchema,
   workspaceSchema,
   type AssignableRole,
@@ -106,5 +108,14 @@ export const api = {
           schema: boardResponseSchema,
         })
       ).board,
+    snapshots: async (boardId: string) =>
+      (await apiRequest(`/boards/${boardId}/snapshots`, { schema: snapshotListResponseSchema }))
+        .snapshots,
+    snapshot: async (boardId: string, snapshotId: string) =>
+      (
+        await apiRequest(`/boards/${boardId}/snapshots/${snapshotId}`, {
+          schema: snapshotDetailResponseSchema,
+        })
+      ).snapshot,
   },
 };
