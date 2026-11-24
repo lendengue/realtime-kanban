@@ -8,8 +8,10 @@ import {
   createLabel,
   initializeBoard,
   readBoard,
+  toggleCardAssignee,
   toggleCardLabel,
   toggleChecklistItem,
+  updateCard,
 } from '@realtime-kanban/board-doc';
 import { createDatabase, schema, type Database } from '@realtime-kanban/db';
 import { eq } from 'drizzle-orm';
@@ -19,6 +21,10 @@ import { hashPassword } from '../lib/password.js';
 
 const DEMO_PASSWORD = 'password';
 const DEMO_BOARD_TITLE = 'Product launch';
+
+/** Calendar date `days` away from today (negative: in the past), as stored in `dueDate`. */
+const daysFromNow = (days: number) =>
+  new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 
 function demoBoardState(aliceId: string, bobId: string): Uint8Array {
   const doc = new Y.Doc();
@@ -34,11 +40,16 @@ function demoBoardState(aliceId: string, bobId: string): Uint8Array {
 
   const landing = card(todo, 'Write landing page copy', aliceId);
   toggleCardLabel(doc, landing, design);
-  card(todo, 'Prepare launch announcement', bobId);
+  toggleCardAssignee(doc, landing, aliceId);
+  const announcement = card(todo, 'Prepare launch announcement', bobId);
+  toggleCardAssignee(doc, announcement, bobId);
+  updateCard(doc, announcement, { dueDate: daysFromNow(7) });
   card(todo, 'Collect beta feedback', aliceId);
 
   const pricing = card(doing, 'Finalize pricing page', bobId);
   toggleCardLabel(doc, pricing, urgent);
+  toggleCardAssignee(doc, pricing, bobId);
+  updateCard(doc, pricing, { dueDate: daysFromNow(-1) });
   const qa = card(doing, 'QA the onboarding flow', aliceId);
   toggleChecklistItem(doc, qa, addChecklistItem(doc, qa, { text: 'Sign-up' }));
   addChecklistItem(doc, qa, { text: 'Invite teammates' });
