@@ -1,3 +1,6 @@
+import net from 'node:net';
+
+import { WebSocketStatus } from '@hocuspocus/provider';
 import { createCard, readBoard } from '@realtime-kanban/board-doc';
 import { schema } from '@realtime-kanban/db';
 import { eq } from 'drizzle-orm';
@@ -87,5 +90,69 @@ describe('graceful shutdown of the collab server', () => {
 
     await t.server.destroy();
     expect(await storedTitles()).toEqual(['Unsaved']);
+  });
+});
+
+describe('draining during shutdown', () => {
+  const t = useCollabServer();
+
+  it('closes client sockets, so a client that re-authenticates on a board close moves on', async () => {
+    const { boardId, tokens } = await seedBoard(t, ['owner']);
+    const client = t.connect({ boardId, token: tokens[0]! });
+    await client.synced;
+    const socket = client.provider.configuration.websocketProvider;
+    // Like the web app (ADR 0022): a board closed on an open socket is authenticated again.
+    client.provider.on('close', () => {
+      if (socket.status === WebSocketStatus.Connected) void client.provider.sendToken();
+    });
+    const socketClosed = new Promise<number>((resolve) =>
+      socket.on('close', ({ event }: { event: { code: number } }) => resolve(event.code)),
+    );
+
+    await t.server.destroy();
+    expect(await socketClosed).toBe(1012);
+    expect(t.server.hocuspocus.getDocumentsCount()).toBe(0);
+  });
+
+  /**
+   * Opens a connection and sends all of `request` but its final blank line, so the connection is
+   * busy (not idle) when shutdown starts, like a proxy's keep-alive connection mid-request.
+   */
+  async function pendingRequest(request: string) {
+    const socket = net.connect(t.server.address.port, '127.0.0.1');
+    await new Promise((resolve) => socket.once('connect', resolve));
+    socket.write(request);
+    let received = '';
+    socket.on('data', (chunk: Buffer) => (received += chunk.toString()));
+    const closed = new Promise((resolve) => socket.once('close', resolve));
+    return {
+      finish: async () => {
+        socket.write('\r\n');
+        await closed;
+        return received;
+      },
+    };
+  }
+
+  it('refuses WebSocket upgrades and reports unhealthy once shutdown has started', async () => {
+    const { boardId, tokens } = await seedBoard(t, ['owner']);
+    await t.connect({ boardId, token: tokens[0]! }).synced;
+    const health = await pendingRequest('GET /health HTTP/1.1\r\nHost: collab\r\n');
+    const upgrade = await pendingRequest(
+      'GET / HTTP/1.1\r\nHost: collab\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
+        'Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n',
+    );
+
+    const stopped = t.server.destroy();
+    const [healthResponse, upgradeResponse] = await Promise.all([
+      health.finish(),
+      upgrade.finish(),
+    ]);
+    await stopped;
+
+    expect(healthResponse).toMatch(/^HTTP\/1\.1 503/);
+    expect(healthResponse).toContain('"status":"draining"');
+    expect(upgradeResponse).toMatch(/^HTTP\/1\.1 503/);
+    expect(t.server.hocuspocus.getDocumentsCount()).toBe(0);
   });
 });

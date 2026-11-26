@@ -1,3 +1,5 @@
+import type { Duplex } from 'node:stream';
+
 import { Database as DatabaseExtension } from '@hocuspocus/extension-database';
 import { Redis as RedisExtension } from '@hocuspocus/extension-redis';
 import {
@@ -6,6 +8,7 @@ import {
   type Document,
   type Extension,
   type onTokenSyncPayload,
+  type WebSocketLike,
 } from '@hocuspocus/server';
 import { decodeBoardState, restoreBoard, upgradeBoard } from '@realtime-kanban/board-doc';
 import type { Database } from '@realtime-kanban/db';
@@ -55,6 +58,9 @@ export interface CreateCollabServerOptions {
 }
 
 const MB = 1024 * 1024;
+
+/** WebSocket close code 1012 ("service restart"): the client should reconnect. */
+const SERVICE_RESTART = 1012;
 
 /** Per-connection context returned by `onAuthenticate`. */
 export interface ConnectionContext extends BoardAccess {
@@ -193,6 +199,14 @@ export function createCollabServer({
     }),
   );
 
+  /**
+   * Set when shutdown starts. The listener is closed then, but a proxy can still send a
+   * WebSocket upgrade over a keep-alive connection it already holds (Caddy's health checks open
+   * them); accepting it would reload a document on an instance that is waiting for every
+   * document to unload, and the shutdown would never finish.
+   */
+  let draining = false;
+
   const server = new Server<ConnectionContext>({
     name: 'realtime-kanban-collab',
     address: host,
@@ -209,11 +223,22 @@ export function createCollabServer({
       return Promise.resolve();
     },
 
+    onUpgrade: ({ socket }: { socket: Duplex }) => {
+      if (!draining) return Promise.resolve();
+      socket.end(
+        'HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n',
+      );
+      // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+      return Promise.reject();
+    },
+
     onRequest: async ({ request, response }) => {
       const path = new URL(request.url ?? '/', 'http://localhost').pathname;
+      if (draining) response.setHeader('Connection', 'close');
       if (request.method === 'GET' && path === '/health') {
-        response.writeHead(200, { 'Content-Type': 'application/json' });
-        response.end(JSON.stringify({ status: 'ok', service: 'collab' }));
+        // A draining instance reports itself unhealthy so the load balancer stops using it.
+        response.writeHead(draining ? 503 : 200, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify({ status: draining ? 'draining' : 'ok', service: 'collab' }));
         // Hocuspocus convention: rejecting with an empty value stops the hook chain
         // and skips its default "Welcome to Hocuspocus!" response.
         // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
@@ -347,5 +372,18 @@ export function createCollabServer({
     extensions,
   });
   metrics.attach(server.hocuspocus);
+  const destroy = server.destroy.bind(server);
+  server.destroy = () => {
+    draining = true;
+    // Hocuspocus only closes each board on a socket and leaves the socket open, and the web app
+    // answers a board close on an open socket by authenticating again on it (ADR 0022). Closing
+    // the sockets first sends clients through the load balancer to another instance.
+    const sockets = new Set<WebSocketLike>();
+    for (const document of server.hocuspocus.documents.values()) {
+      for (const connection of document.connections.keys()) sockets.add(connection.webSocket);
+    }
+    for (const socket of sockets) socket.close(SERVICE_RESTART, 'server-shutting-down');
+    return destroy();
+  };
   return server;
 }

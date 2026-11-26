@@ -28,7 +28,23 @@ const server = createCollabServer({
 
 const shutdown = createShutdownHandler({
   logger,
-  stopServer: () => server.destroy(),
+  stopServer: async () => {
+    const progress = setInterval(() => {
+      const { hocuspocus } = server;
+      logger.info(
+        {
+          documents: [...hocuspocus.documents.keys()],
+          connections: hocuspocus.getConnectionsCount(),
+        },
+        'still storing documents',
+      );
+    }, 5000);
+    try {
+      await server.destroy();
+    } finally {
+      clearInterval(progress);
+    }
+  },
   close: () => database.close(),
   timeoutMs: env.SHUTDOWN_TIMEOUT_MS,
 });
