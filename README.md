@@ -31,7 +31,8 @@ _Coming in Phase 5._ Demo accounts will be `alice@demo.dev` / `bob@demo.dev` (pa
 - Archive and restore cards and columns, WIP limits per column, keyboard shortcuts (`n`, `/`, `?`).
 - Workspaces with roles (owner, admin, member, viewer), e-mail invitations and read-only viewers.
 
-_Planned:_ a horizontally scalable collaboration server (phase 5).
+- **Horizontally scalable** collaboration server: instances share live boards through Redis, store
+  every document on shutdown, enforce size and connection limits and expose Prometheus metrics.
 
 ## How it works
 
@@ -71,8 +72,23 @@ version". Restoring computes the difference between the board and the version an
 one transaction, so it reaches everyone (and merges with concurrent edits) like any other change;
 cards created since the version are archived rather than deleted.
 
-_Redis scaling is described when it lands (phase 5)._ All architecture decisions are recorded in
-[`docs/decisions/`](docs/decisions/).
+**Scaling with Redis.** A collab instance keeps the boards its clients have open in memory. To run
+several, each one subscribes to a Redis channel per loaded board and relays Yjs updates, awareness
+and version events to the others, so a client can be routed to any instance and still edit, see
+cursors and restore versions together with people on other instances. The `scale` Compose profile
+runs two instances behind Caddy, which health-checks them and sends new connections to the least
+busy one. On SIGTERM an instance closes its connections (clients reconnect to the other one) and
+stores every board before exiting. The server also caps messages and documents at 5 MB and the
+connections one user can hold, and serves Prometheus metrics at `/metrics`.
+
+```
+Browser ──> Caddy ─┬─ /            static web build
+                   ├─ /api/*       api (Fastify) ─────────────┐
+                   └─ /collab ─┬─> collab-1 ─┐                ├─> Postgres
+                               └─> collab-2 ─┴─ Redis pub/sub ┘
+```
+
+All architecture decisions are recorded in [`docs/decisions/`](docs/decisions/).
 
 ## Stack
 
@@ -85,7 +101,7 @@ _Redis scaling is described when it lands (phase 5)._ All architecture decisions
 | Data          | PostgreSQL 18 (Drizzle ORM), Redis 8                      |
 | Web data      | TanStack Router + Query, shadcn/ui, i18next               |
 | Quality       | ESLint (flat config, typescript-eslint), Prettier, Vitest |
-| Infra         | Docker Compose (local), GitHub Actions (CI)               |
+| Infra         | Docker, Docker Compose, Caddy, GitHub Actions (CI)        |
 
 ## Running locally
 
@@ -130,6 +146,21 @@ pnpm format        # Prettier
 pnpm infra:down    # stop the Compose services
 ```
 
+### Production-like stack (two collab instances)
+
+```bash
+pnpm stack:up      # builds the images, migrates, starts api + collab-1 + collab-2 + Caddy
+                   # on http://localhost:8080 (STACK_PORT=... to change); run `pnpm db:seed` for demo data
+E2E_SCALE_STACK=1 E2E_BASE_URL=http://localhost:8080 pnpm test:e2e
+                   # the whole suite through the load balancer, then a failover test that stops
+                   # each collab instance in turn while two users keep editing
+docker compose --profile scale stop collab-2   # clients move to collab-1 and keep editing
+pnpm stack:down
+```
+
+The stack uses the same Postgres and Redis as `pnpm dev`. For more login attempts during E2E runs,
+start it with `LOGIN_RATE_LIMIT_PER_MINUTE=100`.
+
 ## Monorepo structure
 
 ```
@@ -145,6 +176,8 @@ realtime-kanban/
 │   └── config/    # shared tsconfig, ESLint and Prettier presets
 ├── e2e/           # Playwright tests
 ├── docs/decisions # Architecture Decision Records
+├── docker/        # Caddyfile (web server and load balancer)
+├── Dockerfile     # api, collab and web images
 └── docker-compose.yml
 ```
 
