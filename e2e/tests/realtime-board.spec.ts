@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-import { addCard, card, cardHandle, column, openSharedBoard } from './support.js';
+import { addCard, card, cardHandle, column, openSharedBoard, status } from './support.js';
 
 test('two users edit the same board in real time', async ({ browser }) => {
   const { alice, bob, close } = await openSharedBoard(browser, 'Realtime');
@@ -49,6 +49,30 @@ test('two users edit the same board in real time', async ({ browser }) => {
   await alice.reload();
   await expect(card(alice, 'Done', 'Hello from Alice')).toBeVisible();
   await expect(column(alice, 'Review')).toBeVisible();
+
+  await close();
+});
+
+test('a board keeps its first connection open', async ({ browser }) => {
+  const { bob, close } = await openSharedBoard(browser, 'Connection');
+
+  // Bob reopens the board while counting sockets: a healthy connection is never replaced. (A
+  // provider callback that threw during setup once made the client swap sockets a second after
+  // connecting, which left the board stuck on "Syncing…" without presence.)
+  let sockets = 0;
+  bob.on('websocket', () => (sockets += 1));
+  await bob.reload();
+  await expect(status(bob)).toHaveText('Online');
+  await expect(
+    bob.getByTestId('presence-avatar').getByRole('img', { name: 'Alice' }),
+  ).toBeVisible();
+  // The provider retries a failed attempt after one second (plus jitter).
+  await bob.waitForTimeout(2500);
+  expect(sockets).toBe(1);
+  await expect(status(bob)).toHaveText('Online');
+  await expect(
+    bob.getByTestId('presence-avatar').getByRole('img', { name: 'Alice' }),
+  ).toBeVisible();
 
   await close();
 });

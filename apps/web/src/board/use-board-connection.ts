@@ -105,6 +105,11 @@ class BoardConnectionStore {
     let retriedAuth = false;
     let reauthenticating = false;
     let slowAckTimer: ReturnType<typeof setTimeout> | null = null;
+    // The provider reports "connecting" from inside its constructor, before `provider` is
+    // assigned. Touching it there throws, which the provider takes as a failed connection
+    // attempt: a second later it opens another socket and silently drops the working one,
+    // leaving the board stuck on "Syncing…" without presence.
+    let constructed = false;
 
     const provider: HocuspocusProvider = new HocuspocusProvider({
       url: config.collabUrl,
@@ -112,6 +117,8 @@ class BoardConnectionStore {
       document: doc,
       token: () => session.accessToken ?? '',
       onStatus: ({ status }) => {
+        // The initial "connecting" is already the starting state (see `#raw` below).
+        if (!constructed) return;
         this.#patch(provider, {
           socket: status,
           ...(status !== WebSocketStatus.Connected && { authenticated: false, synced: false }),
@@ -178,6 +185,8 @@ class BoardConnectionStore {
         void provider.sendToken().then(() => provider.startSync());
       },
     });
+
+    constructed = true;
 
     const awareness = provider.awareness;
     if (!awareness) throw new Error('Hocuspocus provider has no awareness');
