@@ -87,6 +87,7 @@ export const en = {
       online: 'Online',
       offline: 'Offline',
       forbidden: 'No access',
+      limited: 'Not saving',
       syncing: 'Syncing…',
     },
     statusHint: {
@@ -94,6 +95,8 @@ export const en = {
       online: 'All changes are saved.',
       offline: 'You are offline. Changes are kept on this device and sync when you reconnect.',
       forbidden: 'The server refused access to this board.',
+      limited:
+        'The server refused this connection: too many boards are open in other tabs, or the board is over its size limit. Changes are kept on this device; close other tabs and reload.',
       syncing: 'Sending and receiving changes…',
     },
     undo: 'Undo',

@@ -1,5 +1,6 @@
 import { HocuspocusProvider, WebSocketStatus } from '@hocuspocus/provider';
 import { createBoardUndoManager, getColumns } from '@realtime-kanban/board-doc';
+import { collabCloseReasons } from '@realtime-kanban/shared';
 import { useMemo, useSyncExternalStore } from 'react';
 import { IndexeddbPersistence } from 'y-indexeddb';
 import type { Awareness } from 'y-protocols/awareness';
@@ -18,8 +19,11 @@ import type { PresenceUser } from './presence';
  * - `syncing`: connected, exchanging changes (initial sync or local edits in flight)
  * - `offline`: no connection; edits are kept locally and sent on reconnect
  * - `forbidden`: the server refused access
+ * - `limited`: the server refused the connection or a change because of a limit (too many open
+ *   boards, board too large); edits stay on this device until the page is reloaded
  */
-export type ConnectionStatus = 'connecting' | 'online' | 'syncing' | 'offline' | 'forbidden';
+export type ConnectionStatus =
+  'connecting' | 'online' | 'syncing' | 'offline' | 'forbidden' | 'limited';
 
 export interface BoardConnection {
   doc: Y.Doc;
@@ -41,6 +45,7 @@ export interface RawState {
   slowAck: boolean;
   everConnected: boolean;
   forbidden: boolean;
+  limited: boolean;
   browserOnline: boolean;
   ready: boolean;
   readOnly: boolean;
@@ -48,6 +53,7 @@ export interface RawState {
 
 export function deriveStatus(raw: RawState): ConnectionStatus {
   if (raw.forbidden) return 'forbidden';
+  if (raw.limited) return 'limited';
   if (raw.socket === WebSocketStatus.Connected && raw.authenticated) {
     return raw.synced && !raw.slowAck ? 'online' : 'syncing';
   }
@@ -140,8 +146,13 @@ class BoardConnectionStore {
           }, SLOW_ACK_MS);
         }
       },
-      onAuthenticationFailed: () => {
+      onAuthenticationFailed: ({ reason }) => {
         reauthenticating = false;
+        // Not an access problem: retrying would hit the same limit.
+        if (reason === collabCloseReasons.tooManyConnections) {
+          this.#patch(provider, { limited: true });
+          return;
+        }
         if (retriedAuth) {
           this.#forbid(provider, cache);
           return;
@@ -155,8 +166,12 @@ class BoardConnectionStore {
       // The server closes a single document (not the socket) when a renewed token is rejected
       // or the role changed. Authenticate it again on the same socket with the current token;
       // a refusal then goes through `onAuthenticationFailed`. (The provider reports a document
-      // close twice, hence the flag.)
-      onClose: () => {
+      // close twice, hence the flag.) A change over the size limit would only be refused again.
+      onClose: ({ event }) => {
+        if (event.reason === collabCloseReasons.documentTooLarge) {
+          this.#patch(provider, { limited: true });
+          return;
+        }
         const socket = provider.configuration.websocketProvider;
         if (socket.status !== WebSocketStatus.Connected || reauthenticating) return;
         reauthenticating = true;
@@ -213,6 +228,7 @@ class BoardConnectionStore {
       slowAck: false,
       everConnected: false,
       forbidden: false,
+      limited: false,
       browserOnline: navigator.onLine,
       ready: false,
       readOnly: true,

@@ -1,11 +1,12 @@
-/**
- * Close reasons sent when a limit is hit. Hocuspocus forwards `reason` to the client and closes
- * the document connection with `code`.
- */
-export const DOCUMENT_TOO_LARGE = 'document-too-large';
-export const TOO_MANY_CONNECTIONS = 'too-many-connections';
+import { collabCloseReasons } from '@realtime-kanban/shared';
 
-/** Thrown from a hook to close a connection that went over a limit. */
+export const DOCUMENT_TOO_LARGE = collabCloseReasons.documentTooLarge;
+export const TOO_MANY_CONNECTIONS = collabCloseReasons.tooManyConnections;
+
+/**
+ * Thrown from a hook to refuse or close a connection that went over a limit. Hocuspocus sends
+ * `reason` to the client and closes the document connection with `code`.
+ */
 export class LimitExceededError extends Error {
   readonly code = 4413;
   readonly reason: string;

@@ -10,6 +10,7 @@ import {
 import { decodeBoardState, restoreBoard, upgradeBoard } from '@realtime-kanban/board-doc';
 import type { Database } from '@realtime-kanban/db';
 import {
+  collabCloseReasons,
   snapshotRequestSchema,
   type SnapshotEvent,
   type SnapshotRequest,
@@ -76,7 +77,7 @@ export class AccessDeniedError extends Error {
 }
 
 /** Close reason sent when a renewed token carries a different role: the client reconnects. */
-export const PERMISSIONS_CHANGED = 'permissions-changed';
+export const PERMISSIONS_CHANGED = collabCloseReasons.permissionsChanged;
 
 /** Transaction origin of server-side schema upgrades. */
 const UPGRADE_ORIGIN = 'realtime-kanban:upgrade';

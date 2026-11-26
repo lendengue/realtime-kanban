@@ -10,6 +10,7 @@ const base: RawState = {
   slowAck: false,
   everConnected: true,
   forbidden: false,
+  limited: false,
   browserOnline: true,
   ready: true,
   readOnly: false,
@@ -48,5 +49,7 @@ describe('deriveStatus', () => {
 
   it('reports a refused connection above everything else', () => {
     expect(deriveStatus({ ...base, forbidden: true })).toBe('forbidden');
+    expect(deriveStatus({ ...base, limited: true })).toBe('limited');
+    expect(deriveStatus({ ...base, forbidden: true, limited: true })).toBe('forbidden');
   });
 });

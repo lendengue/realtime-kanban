@@ -11,6 +11,7 @@ const dot: Record<ConnectionStatus, string> = {
   connecting: 'bg-amber-500',
   offline: 'bg-zinc-400',
   forbidden: 'bg-destructive',
+  limited: 'bg-destructive',
 };
 
 export function ConnectionBadge({ status }: { status: ConnectionStatus }) {

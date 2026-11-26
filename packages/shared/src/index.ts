@@ -1,4 +1,5 @@
 export * from './errors.js';
+export * from './collab.js';
 export * from './roles.js';
 export * from './schemas/auth.js';
 export * from './schemas/boards.js';
