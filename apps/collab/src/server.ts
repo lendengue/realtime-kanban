@@ -4,6 +4,7 @@ import { pino } from 'pino';
 
 import { createCollabServer } from './collab-server.js';
 import { loadEnv } from './env.js';
+import { createShutdownHandler } from './shutdown.js';
 
 const env = loadEnv();
 const logger = pino({ name: 'collab', level: env.LOG_LEVEL });
@@ -18,21 +19,26 @@ const server = createCollabServer({
   debounceMs: env.STORE_DEBOUNCE_MS,
   maxDebounceMs: env.STORE_MAX_DEBOUNCE_MS,
   autoSnapshotIntervalMs: env.AUTO_SNAPSHOT_INTERVAL_MS,
+  redis: env.REDIS_URL ? { url: env.REDIS_URL } : undefined,
+  maxMessageBytes: env.MAX_MESSAGE_BYTES,
+  maxDocumentBytes: env.MAX_DOCUMENT_BYTES,
+  maxConnectionsPerUser: env.MAX_CONNECTIONS_PER_USER,
+  metricsToken: env.METRICS_TOKEN,
 });
 
-const shutdown = async (signal: NodeJS.Signals): Promise<void> => {
-  logger.info({ signal }, 'shutting down');
-  // Closes connections and unloads documents, which stores them first.
-  await server.destroy();
-  await database.close();
-  process.exit(0);
-};
+const shutdown = createShutdownHandler({
+  logger,
+  stopServer: () => server.destroy(),
+  close: () => database.close(),
+  timeoutMs: env.SHUTDOWN_TIMEOUT_MS,
+});
 
-process.once('SIGINT', (signal) => void shutdown(signal));
-process.once('SIGTERM', (signal) => void shutdown(signal));
+process.on('SIGINT', (signal) => void shutdown(signal));
+process.on('SIGTERM', (signal) => void shutdown(signal));
 
 try {
   await server.listen();
+  logger.info({ redis: Boolean(env.REDIS_URL) }, 'collab server ready');
 } catch (error) {
   logger.error(error, 'failed to start collab server');
   process.exit(1);

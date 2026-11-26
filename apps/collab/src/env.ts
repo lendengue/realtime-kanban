@@ -19,6 +19,26 @@ const envSchema = z.object({
     .int()
     .positive()
     .default(30 * 60 * 1000),
+
+  /** Shares documents between instances. Required when running more than one (ADR 0025). */
+  REDIS_URL: z.url().optional(),
+  /** Largest WebSocket message and largest board document accepted (5 MB, spec 7). */
+  MAX_MESSAGE_BYTES: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(5 * 1024 * 1024),
+  MAX_DOCUMENT_BYTES: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(5 * 1024 * 1024),
+  /** Open board connections per user on one instance (each tab opens one per board). */
+  MAX_CONNECTIONS_PER_USER: z.coerce.number().int().positive().default(20),
+  /** Protects `GET /metrics` with a bearer token when set. */
+  METRICS_TOKEN: z.string().min(16).optional(),
+  /** How long SIGTERM waits for documents to be stored before giving up. */
+  SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().positive().default(25_000),
 });
 
 export type Env = z.infer<typeof envSchema>;

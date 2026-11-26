@@ -1,8 +1,10 @@
 import { Database as DatabaseExtension } from '@hocuspocus/extension-database';
+import { Redis as RedisExtension } from '@hocuspocus/extension-redis';
 import {
   Server,
   type Connection,
   type Document,
+  type Extension,
   type onTokenSyncPayload,
 } from '@hocuspocus/server';
 import { decodeBoardState, restoreBoard, upgradeBoard } from '@realtime-kanban/board-doc';
@@ -13,11 +15,15 @@ import {
   type SnapshotRequest,
 } from '@realtime-kanban/shared';
 import type { AccessTokenService } from '@realtime-kanban/shared/access-token';
+import { Redis as RedisClient } from 'ioredis';
 import type { Logger } from 'pino';
+import { messageYjsSyncStep2, messageYjsUpdate } from 'y-protocols/sync';
 import * as Y from 'yjs';
 
 import { getBoardAccess, type BoardAccess } from './access.js';
 import { loadBoardState, parseDocumentName, storeBoardState } from './documents.js';
+import { ConnectionLimiter, DocumentSizeGuard, LimitExceededError } from './limits.js';
+import { CollabMetrics } from './metrics.js';
 import { createAutoSnapshotIfDue, createSnapshot, loadSnapshotState } from './snapshots.js';
 
 export interface CreateCollabServerOptions {
@@ -31,7 +37,23 @@ export interface CreateCollabServerOptions {
   maxDebounceMs?: number;
   /** Minimum time between automatic snapshots of a board that is being edited (spec 6.7). */
   autoSnapshotIntervalMs?: number;
+  /**
+   * Redis used to share documents and awareness with the other instances (ADR 0025). Without
+   * it the server runs standalone.
+   */
+  redis?: { url: string; prefix?: string } | undefined;
+  /** Largest WebSocket message accepted; bigger ones close the socket (code 1009). */
+  maxMessageBytes?: number;
+  /** Largest encoded board document; updates that would exceed it are rejected. */
+  maxDocumentBytes?: number;
+  /** Open document connections one user may hold on this instance. */
+  maxConnectionsPerUser?: number;
+  metrics?: CollabMetrics;
+  /** When set, `GET /metrics` requires `Authorization: Bearer <token>`. */
+  metricsToken?: string | undefined;
 }
+
+const MB = 1024 * 1024;
 
 /** Per-connection context returned by `onAuthenticate`. */
 export interface ConnectionContext extends BoardAccess {
@@ -86,7 +108,17 @@ export function createCollabServer({
   debounceMs = 2000,
   maxDebounceMs = 10_000,
   autoSnapshotIntervalMs = 30 * 60 * 1000,
-}: CreateCollabServerOptions): Server {
+  redis,
+  maxMessageBytes = 5 * MB,
+  maxDocumentBytes = 5 * MB,
+  maxConnectionsPerUser = 20,
+  metrics = new CollabMetrics(),
+  metricsToken,
+}: CreateCollabServerOptions): Server<ConnectionContext> {
+  const connections = new ConnectionLimiter(maxConnectionsPerUser);
+  const documentSizes = new DocumentSizeGuard(maxDocumentBytes);
+  const connectionKey = (socketId: string, documentName: string) => `${socketId}:${documentName}`;
+
   const requireBoardId = (documentName: string): string => {
     const boardId = parseDocumentName(documentName);
     if (!boardId) throw new Error(`Invalid document name: ${documentName}`);
@@ -134,7 +166,33 @@ export function createCollabServer({
     return { type: 'snapshot:result', requestId, ok: true, snapshotId: backupId };
   };
 
-  return new Server({
+  const extensions: Extension[] = [];
+  if (redis) {
+    extensions.push(
+      new RedisExtension({
+        prefix: redis.prefix ?? 'realtime-kanban',
+        createClient: () => new RedisClient(redis.url),
+      }),
+    );
+  }
+  extensions.push(
+    new DatabaseExtension({
+      fetch: ({ documentName }) => loadBoardState(db, requireBoardId(documentName)),
+      store: async ({ documentName, state, document }) => {
+        const boardId = requireBoardId(documentName);
+        await storeBoardState(db, boardId, state, document);
+        metrics.storesTotal.inc();
+        documentSizes.measured(documentName, state.byteLength);
+        logger.debug({ documentName }, 'document stored');
+        if (await createAutoSnapshotIfDue(db, boardId, state, autoSnapshotIntervalMs)) {
+          logger.info({ boardId }, 'automatic version saved');
+          send(document, { type: 'snapshots:changed' });
+        }
+      },
+    }),
+  );
+
+  const server = new Server<ConnectionContext>({
     name: 'realtime-kanban-collab',
     address: host,
     port,
@@ -143,6 +201,7 @@ export function createCollabServer({
     stopOnSignals: false,
     debounce: debounceMs,
     maxDebounce: maxDebounceMs,
+    websocketOptions: { maxPayload: maxMessageBytes },
 
     onListen: ({ port: boundPort }) => {
       logger.info({ host, port: boundPort }, 'collab server listening');
@@ -159,6 +218,17 @@ export function createCollabServer({
         // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
         return Promise.reject();
       }
+      if (request.method === 'GET' && path === '/metrics') {
+        if (metricsToken && request.headers.authorization !== `Bearer ${metricsToken}`) {
+          response.writeHead(401).end();
+        } else {
+          const body = await metrics.registry.metrics();
+          response.writeHead(200, { 'Content-Type': metrics.registry.contentType });
+          response.end(body);
+        }
+        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+        return Promise.reject();
+      }
     },
 
     onAuthenticate: async ({
@@ -166,14 +236,26 @@ export function createCollabServer({
       documentName,
       connectionConfig,
     }): Promise<ConnectionContext> => {
+      const reject = (error: AccessDeniedError | LimitExceededError) => {
+        metrics.rejectedTotal.inc({ reason: error.reason });
+        return error;
+      };
       const boardId = parseDocumentName(documentName);
-      if (!boardId) throw new AccessDeniedError('invalid-document');
+      if (!boardId) throw reject(new AccessDeniedError('invalid-document'));
 
       const claims = await accessTokens.verify(token);
-      if (!claims) throw new AccessDeniedError('invalid-token');
+      if (!claims) throw reject(new AccessDeniedError('invalid-token'));
 
       const access = await getBoardAccess(db, boardId, claims.userId);
-      if (!access) throw new AccessDeniedError('forbidden');
+      if (!access) throw reject(new AccessDeniedError('forbidden'));
+
+      try {
+        connections.check(claims.userId);
+      } catch (error) {
+        if (!(error instanceof LimitExceededError)) throw error;
+        logger.warn({ userId: claims.userId }, 'connection limit reached');
+        throw reject(error);
+      }
 
       connectionConfig.readOnly = access.readOnly;
       logger.debug(
@@ -181,6 +263,31 @@ export function createCollabServer({
         'connection authenticated',
       );
       return { userId: claims.userId, boardId, ...access };
+    },
+
+    connected: ({ context, socketId, documentName }) => {
+      connections.opened(context.userId, connectionKey(socketId, documentName));
+      return Promise.resolve();
+    },
+
+    onDisconnect: ({ context, socketId, documentName }) => {
+      connections.closed(context.userId, connectionKey(socketId, documentName));
+      return Promise.resolve();
+    },
+
+    // Only document data counts towards the size limit; awareness and sync requests do not.
+    beforeSync: ({ type, payload, documentName, connection, context }) => {
+      if (connection.readOnly) return Promise.resolve();
+      if (type !== messageYjsSyncStep2 && type !== messageYjsUpdate) return Promise.resolve();
+      try {
+        documentSizes.accept(documentName, payload.byteLength);
+      } catch (error) {
+        if (!(error instanceof LimitExceededError)) throw error;
+        metrics.rejectedTotal.inc({ reason: error.reason });
+        logger.warn({ documentName, userId: context.userId }, 'document size limit reached');
+        return Promise.reject(error);
+      }
+      return Promise.resolve();
     },
 
     // Clients send a renewed access token on the open connection whenever their session is
@@ -226,22 +333,18 @@ export function createCollabServer({
     afterLoadDocument: ({ document, documentName }) => {
       const upgraded = upgradeBoard(document, { origin: UPGRADE_ORIGIN });
       if (upgraded > 0) logger.info({ documentName, upgraded }, 'document upgraded');
+      documentSizes.measured(documentName, Y.encodeStateAsUpdate(document).byteLength);
       return Promise.resolve();
     },
 
-    extensions: [
-      new DatabaseExtension({
-        fetch: ({ documentName }) => loadBoardState(db, requireBoardId(documentName)),
-        store: async ({ documentName, state, document }) => {
-          const boardId = requireBoardId(documentName);
-          await storeBoardState(db, boardId, state, document);
-          logger.debug({ documentName }, 'document stored');
-          if (await createAutoSnapshotIfDue(db, boardId, state, autoSnapshotIntervalMs)) {
-            logger.info({ boardId }, 'automatic version saved');
-            send(document, { type: 'snapshots:changed' });
-          }
-        },
-      }),
-    ],
+    afterUnloadDocument: ({ documentName, instance }) => {
+      // A quick reconnect can load the document again before this runs.
+      if (!instance.documents.has(documentName)) documentSizes.forget(documentName);
+      return Promise.resolve();
+    },
+
+    extensions,
   });
+  metrics.attach(server.hocuspocus);
+  return server;
 }
