@@ -18,5 +18,18 @@ export default defineConfig({
     trace: 'retain-on-failure',
     video: 'retain-on-failure',
   },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  projects: [
+    {
+      name: 'chromium',
+      testIgnore: /failover\.spec\.ts/,
+      use: { ...devices['Desktop Chrome'] },
+    },
+    // Stops collab instances, so it runs on its own after everything else (scale stack only).
+    {
+      name: 'failover',
+      testMatch: /failover\.spec\.ts/,
+      dependencies: ['chromium'],
+      use: { ...devices['Desktop Chrome'] },
+    },
+  ],
 });
