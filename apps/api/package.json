@@ -5,6 +5,9 @@
   "description": "realtime-kanban REST API (auth, workspaces, boards metadata, invitations).",
   "license": "MIT",
   "type": "module",
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "dev": "tsx watch --conditions=@realtime-kanban/source --env-file-if-exists=.env src/server.ts",
     "db:seed": "tsx --conditions=@realtime-kanban/source --env-file-if-exists=.env src/scripts/seed.ts",

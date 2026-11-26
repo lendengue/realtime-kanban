@@ -1,0 +1,37 @@
+# Serves the web app and puts the API and both collab instances behind one origin.
+{
+	admin off
+}
+
+:80 {
+	encode zstd gzip
+
+	handle /api/* {
+		reverse_proxy api:3000
+	}
+
+	handle /docs* {
+		reverse_proxy api:3000
+	}
+
+	# The instances share documents through Redis, so a client can land on either (ADR 0025).
+	# A stopped instance fails its health check and its clients reconnect to the other one.
+	handle_path /collab* {
+		reverse_proxy collab-1:1234 collab-2:1234 {
+			lb_policy least_conn
+			lb_try_duration 5s
+			health_uri /health
+			health_interval 2s
+			health_timeout 1s
+			fail_duration 10s
+			# A draining instance answers 503 (ADR 0025): stop sending it requests right away.
+			unhealthy_status 503
+		}
+	}
+
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}
