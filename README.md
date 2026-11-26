@@ -7,7 +7,7 @@
 
 > 🚧 **Work in progress.** Phases 0–4 (foundation, auth and workspaces, collaborative board, presence/offline/undo, product features) are done. See the [roadmap](#roadmap).
 
-<!-- TODO(phase 5): GIF of two windows syncing side by side. -->
+![Alice and Bob editing the same board side by side: cards, a drag with Bob's live cursor on Alice's screen, and the "editing…" marker](docs/demo.gif)
 
 ## Live demo
 
@@ -140,6 +140,7 @@ pnpm test          # Vitest in every workspace (API integration tests need Docke
 pnpm test:e2e      # Playwright against a running `pnpm dev` (first: pnpm --filter @realtime-kanban/e2e exec playwright install chromium)
                    # two browsers as alice and bob: real-time edits, presence, offline sync, per-user undo,
                    # card details, filters, archive, WIP limits, shortcuts and version history
+pnpm --filter @realtime-kanban/e2e demo:record   # re-record docs/demo.gif (needs ffmpeg and the demo seed)
 pnpm db:generate   # generate a migration after changing packages/db/src/schema.ts
 pnpm build         # production builds
 pnpm format        # Prettier

@@ -5,5 +5,5 @@
     // Callbacks passed to page.evaluate() run in the browser.
     "lib": ["ES2023", "DOM"]
   },
-  "include": ["tests", "*.config.ts"]
+  "include": ["tests", "demo", "*.config.ts"]
 }
