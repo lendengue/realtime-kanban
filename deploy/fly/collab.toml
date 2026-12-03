@@ -1,0 +1,40 @@
+# Fly.io app for the collaboration server (ADR 0026). Run two machines (`fly scale count 2`):
+# they share live boards through REDIS_URL (ADR 0025) and Fly's proxy balances the WebSocket
+# connections between them. Secrets are set with `fly secrets set` (see README).
+app = "realtime-kanban-collab"
+primary_region = "iad"
+# SIGTERM closes every socket and stores every loaded board; SHUTDOWN_TIMEOUT_MS (25 s) is below
+# the time Fly waits before killing the machine.
+kill_signal = "SIGTERM"
+kill_timeout = 30
+
+[env]
+  NODE_ENV = "production"
+  HOST = "0.0.0.0"
+  PORT = "1234"
+  LOG_LEVEL = "info"
+
+[http_service]
+  internal_port = 1234
+  force_https = true
+  # A machine with open WebSockets is never idle, so only machines nobody is connected to stop.
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [http_service.concurrency]
+    type = "connections"
+    soft_limit = 500
+    hard_limit = 1000
+
+  # A draining instance answers 503 here, which takes it out of rotation right away.
+  [[http_service.checks]]
+    method = "GET"
+    path = "/health"
+    interval = "5s"
+    timeout = "2s"
+    grace_period = "10s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

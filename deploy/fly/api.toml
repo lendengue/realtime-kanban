@@ -1,0 +1,39 @@
+# Fly.io app for the REST API (ADR 0026). Deployed by .github/workflows/deploy.yml with an image
+# built from the `api` target of the Dockerfile; set secrets with `fly secrets set` (see README).
+app = "realtime-kanban-api"
+primary_region = "iad"
+kill_signal = "SIGTERM"
+kill_timeout = 10
+
+[deploy]
+  # Runs in a temporary machine with the new image before any API machine is replaced.
+  release_command = "node node_modules/@realtime-kanban/db/dist/migrate-cli.js"
+
+[env]
+  NODE_ENV = "production"
+  HOST = "0.0.0.0"
+  PORT = "3000"
+  LOG_LEVEL = "info"
+
+[http_service]
+  internal_port = 3000
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 200
+    hard_limit = 250
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/health"
+    interval = "10s"
+    timeout = "3s"
+    grace_period = "10s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
