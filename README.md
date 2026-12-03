@@ -102,6 +102,7 @@ All architecture decisions are recorded in [`docs/decisions/`](docs/decisions/).
 | Web data      | TanStack Router + Query, shadcn/ui, i18next               |
 | Quality       | ESLint (flat config, typescript-eslint), Prettier, Vitest |
 | Infra         | Docker, Docker Compose, Caddy, GitHub Actions (CI)        |
+| Hosting       | Vercel, Fly.io, Neon, Upstash                             |
 
 ## Running locally
 
@@ -162,6 +163,73 @@ pnpm stack:down
 The stack uses the same Postgres and Redis as `pnpm dev`. For more login attempts during E2E runs,
 start it with `LOGIN_RATE_LIMIT_PER_MINUTE=100`.
 
+## Deploying
+
+The public demo runs the web app on [Vercel](https://vercel.com), the API and two collab
+instances on [Fly.io](https://fly.io), Postgres on [Neon](https://neon.tech) and Redis on
+[Upstash](https://upstash.com) (ADR [0026](docs/decisions/0026-public-deployment.md)). Vercel
+proxies `/api/*` to the API, so the refresh cookie stays first-party; the WebSocket goes straight
+to the collab app.
+
+```
+Browser ─┬─ https://<web>.vercel.app ─┬─ /        static web build
+         │                            └─ /api/*  ──> realtime-kanban-api (Fly) ─────┐
+         └─ wss://realtime-kanban-collab.fly.dev ─┬─> collab machine 1 ─┐          ├─> Neon
+                                                  └─> collab machine 2 ─┴─ Upstash ┘
+```
+
+One-time setup (Fly app names are global: if you pick others, change them in `deploy/fly/*.toml`
+and `vercel.json`, and set the `FLY_API_APP` / `FLY_COLLAB_APP` repository variables):
+
+```bash
+fly apps create realtime-kanban-api
+fly apps create realtime-kanban-collab
+fly redis create                       # Upstash Redis on Fly's private network; copy its URL
+
+JWT_SECRET=$(openssl rand -base64 48)
+fly secrets set -a realtime-kanban-api --stage \
+  DATABASE_URL='postgres://...neon.tech/realtime_kanban?sslmode=require' \
+  JWT_SECRET="$JWT_SECRET" WEB_ORIGIN=https://<web>.vercel.app \
+  SMTP_URL='smtps://resend:<api key>@smtp.resend.com:465' MAIL_FROM='realtime-kanban <no-reply@<your domain>>'
+fly secrets set -a realtime-kanban-collab --stage \
+  DATABASE_URL='postgres://...neon.tech/realtime_kanban?sslmode=require' \
+  JWT_SECRET="$JWT_SECRET" REDIS_URL='redis://default:...upstash.io:6379' \
+  METRICS_TOKEN=$(openssl rand -hex 24)
+```
+
+Then add a `FLY_API_TOKEN` secret to the GitHub repository (`fly tokens create org`), run the
+**Deploy** workflow (API first, with migrations as its release command, then collab), and finish:
+
+```bash
+fly scale count 2 -a realtime-kanban-collab --yes
+fly ssh console -a realtime-kanban-api -C "node dist/scripts/seed.js"   # demo accounts, idempotent
+```
+
+On Vercel, import the repository with the root directory left at the repository root and set
+`ENABLE_EXPERIMENTAL_COREPACK=1` so the build uses the pnpm version from `package.json`;
+`vercel.json` holds the build command, the rewrites and the collab URL. Pushes to `master`
+redeploy the web app.
+
+### Production environment variables
+
+| App    | Variable                   | Value                                                             |
+| ------ | -------------------------- | ----------------------------------------------------------------- |
+| api    | `DATABASE_URL`             | Neon connection string with `sslmode=require` (secret)            |
+| api    | `JWT_SECRET`               | 32+ random characters, same as collab (secret)                    |
+| api    | `WEB_ORIGIN`               | The web app's origin, used for CORS and invitation links          |
+| api    | `SMTP_URL`, `MAIL_FROM`    | SMTP relay for invitation e-mails (secret)                        |
+| api    | `NODE_ENV`, `HOST`, `PORT` | `production`, `0.0.0.0`, `3000` (set in `deploy/fly/api.toml`)    |
+| collab | `DATABASE_URL`             | Same database as the API (secret)                                 |
+| collab | `JWT_SECRET`               | Same value as the API (secret)                                    |
+| collab | `REDIS_URL`                | Required with more than one instance (secret)                     |
+| collab | `METRICS_TOKEN`            | Bearer token for `GET /metrics` (secret)                          |
+| collab | `NODE_ENV`, `HOST`, `PORT` | `production`, `0.0.0.0`, `1234` (set in `deploy/fly/collab.toml`) |
+| web    | `VITE_API_URL`             | Empty: the API is on the page's origin (set in `vercel.json`)     |
+| web    | `VITE_COLLAB_URL`          | `wss://realtime-kanban-collab.fly.dev` (set in `vercel.json`)     |
+
+The other variables in each app's `.env.example` (token lifetimes, store debounce, limits, shutdown
+timeout, login rate limit) have production-ready defaults.
+
 ## Monorepo structure
 
 ```
@@ -178,7 +246,9 @@ realtime-kanban/
 ├── e2e/           # Playwright tests
 ├── docs/decisions # Architecture Decision Records
 ├── docker/        # Caddyfile (web server and load balancer)
+├── deploy/fly/    # Fly.io configs for the api and collab apps
 ├── Dockerfile     # api, collab and web images
+├── vercel.json    # web app on Vercel, proxying /api to the API
 └── docker-compose.yml
 ```
 

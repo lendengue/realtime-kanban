@@ -30,3 +30,4 @@ using the next free number. Never rewrite an accepted ADR; supersede it with a n
 | [0023](0023-version-history.md)                       | Version history on the collaboration server                  | Accepted |
 | [0024](0024-card-details-and-board-tools.md)          | Card details, filters and board tools                        | Accepted |
 | [0025](0025-scaling-and-operations.md)                | Scaling and operating the collaboration server               | Accepted |
+| [0026](0026-public-deployment.md)                     | Public deployment                                            | Accepted |
